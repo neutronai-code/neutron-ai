@@ -33,6 +33,7 @@ def _():
     }
     TASK_SETS = {
         "Bake-off: 236 held-out + 26 hand-made tasks": "bench",
+        "Distillation targets: 282 hard tasks (the SFT training set)": "distill",
         "Native SFT harvest: 800 solvable tasks, 1 answer each (keeps reasoning)": "harvest",
         "Training tasks: all 2,871 others (pass rates for RL and distillation; ~4-6 h per model)": "train",
     }
@@ -60,10 +61,11 @@ def _(MODELS, TASK_SETS, choice, mo, start, taskset, token):
     CTX = 32768  # tokens per request (prompt + thinking + answer), the same for every model
     TRAIN = TASK_SETS[taskset.value] == "train"
     HARVEST = TASK_SETS[taskset.value] == "harvest"
+    DISTILL = TASK_SETS[taskset.value] == "distill"
     N = 1 if HARVEST else 4
     TEMP = 0.6  # answers per task and their temperature, as in modal_eval.py
     PART = 250  # training tasks are answered and uploaded in parts of this many (a crash loses at most one part)
-    CONC = 128 if (TRAIN or HARVEST) else 64  # requests at once (= vLLM's --max-num-seqs); results don't depend on it
+    CONC = 128 if (TRAIN or HARVEST or DISTILL) else 64  # requests at once (= vLLM's --max-num-seqs)
 
     from huggingface_hub import HfApi, hf_hub_download, snapshot_download
     from huggingface_hub.constants import HF_HUB_CACHE
@@ -135,7 +137,19 @@ def _(MODELS, TASK_SETS, choice, mo, start, taskset, token):
 
     # Each "file" is one upload: gen/<TAG>/<file>.json. Bake-off: tasks_holdout + tasks. Training: every generated task
     # that isn't held out, in file order, as train/part-000, train/part-001, ... (hadron_score.py --set train reads them).
-    if HARVEST:
+    if DISTILL:
+        # The 304 never-solved targets are exactly the rate-0 tasks. Exclude the 22 reviewed skips to evaluate the
+        # 282 tasks used for SFT. score_distill.py scores the resulting train/distill-000.json off molab.
+        rates_path = hf_hub_download(DATASET, "rates/Mellum2.1-12B-A2.5B-Thinking-32k.jsonl", repo_type="dataset",
+                                     token=tok, local_dir=work)
+        rates = {r["id"]: r["rate"] for r in map(json.loads, open(rates_path, encoding="utf-8"))}
+        skip_ids = set(json.load(open(f"{code}/distill_skip_ids.json", encoding="utf-8")))
+        held_out = {t["id"] for t in load("tasks_holdout.jsonl")}
+        pool_ = [t for t in load("tasks_generated.jsonl")
+                 if t["id"] not in held_out and rates.get(t["id"], 0) == 0 and t["id"] not in skip_ids]
+        tasks = {"train/distill-000": pool_}
+        log(f"distillation targets: {len(pool_)} tasks, 4 answers each")
+    elif HARVEST:
         # One native answer per task, keeping reasoning_content for SFT. Prefer tasks the base answers reliably, so most
         # of the harvest is usable; build_sft_mix.py still re-verifies every answer before keeping it.
         rates_path = hf_hub_download(DATASET, "rates/Mellum2.1-12B-A2.5B-Thinking-32k.jsonl", repo_type="dataset",
