@@ -25,6 +25,7 @@ def _():
         "Mellum2.1-12B-A2.5B-Thinking (JetBrains)": ("JetBrains/Mellum2.1-12B-A2.5B-Thinking", 0, 36, []),
         "Hadron Mellum2.1 SFT pilot (merged)": ("neutronai-code/Hadron-Mellum2.1-12B-A2.5B-sft1", 0, 36, []),
         "Hadron Mellum2.1 SFT2 native mix (merged)": ("neutronai-code/Hadron-Mellum2.1-12B-A2.5B-sft2", 0, 36, []),
+        "Hadron Mellum2.1 RL1 (merged)": ("neutronai-code/Hadron-Mellum2.1-12B-A2.5B-rl1", 0, 36, []),
         "Qwen3.5-9B": ("Qwen/Qwen3.5-9B", 0, 32, []),
         "Granite 4.2 8B (IBM)": ("ibm-granite/granite-4.2-8b", 0, 40, []),
         "Qwen3.6-35B-A3B (big)": ("Qwen/Qwen3.6-35B-A3B", 0, 84, ["--language-model-only"]),
