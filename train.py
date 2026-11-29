@@ -616,7 +616,6 @@ def main():
             # a fixed 4 broke the >=22GB path where num_generations stays at 6. Unchanged (4) on 16GB cards.
             gradient_accumulation_steps=args.num_generations,
             num_generations=args.num_generations,
-            max_prompt_length=1024,
             max_completion_length=args.max_seq_len - 1024,
             max_steps=args.steps,
             logging_steps=1,
