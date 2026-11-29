@@ -25,7 +25,6 @@ def _():
 @app.cell
 def _(mo, start, token, data_file, code_file):
     import json
-    import math
     import os
     import re
     import shutil
@@ -44,7 +43,7 @@ def _(mo, start, token, data_file, code_file):
 
     MODEL = "neutronai-code/Hadron-Mellum2.1-12B-A2.5B-sft2"  # start from the good native-mix checkpoint
     REPO = "neutronai-code/Hadron-Mellum2.1-12B-A2.5B-rl1"   # merged model + checkpoints; smoke uploads nothing
-    MAX_SEQ_LEN = 8192
+    MAX_SEQ_LEN = 32768  # match the benchmark's 32K context: long reasoning must not be cut off
     NUM_GENERATIONS = 4
     LR = "5e-6"
     EPOCHS = 1
@@ -59,11 +58,13 @@ def _(mo, start, token, data_file, code_file):
     assert rows and all("prompt" in r and "test" in r for r in rows), "This is not the RL task JSONL"
     if SMOKE:
         rows = rows[:SMOKE_TASKS]
-    steps = math.ceil(len(rows) * EPOCHS / NUM_GENERATIONS)  # GRPO uses gradient_accumulation_steps=num_generations
+    # GRPO: one optimizer step consumes ONE task with NUM_GENERATIONS rollouts (batch 1 x accumulation G).
+    steps = len(rows) * EPOCHS
     data = os.path.join(work, "rl_tasks.jsonl")
     with open(data, "wb") as f:
         f.write(raw if not SMOKE else "".join(json.dumps(r) + "\n" for r in rows).encode("utf-8"))
-    print(f"{len(rows)} RL tasks | {NUM_GENERATIONS} generations | {steps} optimizer steps | lr={LR}", flush=True)
+    print(f"{len(rows)} RL tasks | {NUM_GENERATIONS} generations | {steps} optimizer steps "
+          f"({steps * NUM_GENERATIONS} rollouts) | lr={LR}", flush=True)
     print("torch", torch.__version__, "|", torch.cuda.get_device_name(0), torch.cuda.get_device_capability(0), flush=True)
 
     # 1. Dependencies: the versions pinned by uv.lock. GRPO uses TRL's Transformers generation (no vLLM required).
@@ -95,7 +96,7 @@ def _(mo, start, token, data_file, code_file):
         args = [sys.executable, "-u", "train.py", "--mode", "grpo", "--model", MODEL,
                 "--data", data, "--steps", str(n_steps), "--max-minutes", str(max_min),
                 "--max-seq-len", str(MAX_SEQ_LEN), "--num-generations", str(NUM_GENERATIONS),
-                "--load-in-4bit", "no", "--out", out, "--resume",
+                "--thinking", "on", "--load-in-4bit", "no", "--out", out, "--resume",
                 "--save-steps", str(save_steps), "--lr", LR, *(["--push-hf", push] if push else [])]
         bar = re.compile(rf"\d+/{n_steps} \[")
         proc = subprocess.Popen(args, cwd=code, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
