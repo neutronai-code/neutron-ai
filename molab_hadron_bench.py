@@ -26,6 +26,7 @@ def _():
         "Hadron Mellum2.1 SFT pilot (merged)": ("neutronai-code/Hadron-Mellum2.1-12B-A2.5B-sft1", 0, 36, []),
         "Hadron Mellum2.1 SFT2 native mix (merged)": ("neutronai-code/Hadron-Mellum2.1-12B-A2.5B-sft2", 0, 36, []),
         "Hadron Mellum2.1 RL1 (merged)": ("neutronai-code/Hadron-Mellum2.1-12B-A2.5B-rl1", 0, 36, []),
+        "Hadron Mellum2.1 RL1 step 17": ("neutronai-code/Hadron-Mellum2.1-12B-A2.5B-rl1", 17, 36, []),
         "Qwen3.5-9B": ("Qwen/Qwen3.5-9B", 0, 32, []),
         "Granite 4.2 8B (IBM)": ("ibm-granite/granite-4.2-8b", 0, 40, []),
         "Qwen3.6-35B-A3B (big)": ("Qwen/Qwen3.6-35B-A3B", 0, 84, ["--language-model-only"]),
@@ -58,6 +59,9 @@ def _(MODELS, TASK_SETS, choice, mo, start, taskset, token):
     assert choice.value, "Tick at least one model"
 
     BASE, BASE_REV = "Qwen/Qwen3.5-4B", "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a"  # the base Hadron was trained on
+    # Mellum RL checkpoints merge into the exact SFT2 revision used by the hard-target report, not Qwen.
+    MERGE_BASE = {"neutronai-code/Hadron-Mellum2.1-12B-A2.5B-rl1":
+                  ("neutronai-code/Hadron-Mellum2.1-12B-A2.5B-sft2", "08fc6fb")}
     DATASET = "neutronai-code/hadron-data"
     CTX = 32768  # tokens per request (prompt + thinking + answer), the same for every model
     TRAIN = TASK_SETS[taskset.value] == "train"
@@ -230,6 +234,25 @@ def _(MODELS, TASK_SETS, choice, mo, start, taskset, token):
         print(f"merged {done} layers (scale {scale}, largest weight change {changed:.4g})")
         ''')
 
+    MERGE_PEFT = textwrap.dedent(r'''
+        import os, shutil, sys, torch
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+        from peft import PeftModel
+        adapter, base, out = sys.argv[1:4]
+        model = AutoModelForCausalLM.from_pretrained(base, dtype=torch.bfloat16, device_map="cpu")
+        model = PeftModel.from_pretrained(model, adapter)
+        model = model.merge_and_unload()
+        model.config.output_router_logits = False  # avoid the output-capturing lock in vLLM/TorchDynamo
+        model.config.use_cache = True
+        os.makedirs(out, exist_ok=True)
+        model.save_pretrained(out)
+        AutoTokenizer.from_pretrained(base).save_pretrained(out)
+        for name in ("chat_template.jinja", "special_tokens_map.json"):
+            if os.path.exists(os.path.join(base, name)):
+                shutil.copy(os.path.join(base, name), os.path.join(out, name))
+        print("merged PEFT adapter ->", out)
+        ''')
+
     def hub_json(path):  # a JSON file from hadron-data, or None if it isn't there
         try:
             return json.load(open(hf_hub_download(DATASET, path, repo_type="dataset", token=tok, local_dir=work,
@@ -281,9 +304,18 @@ def _(MODELS, TASK_SETS, choice, mo, start, taskset, token):
                     shutil.rmtree(merged, ignore_errors=True)
                     adapter = snapshot_download(REPO, revision=rev, token=tok, local_dir=f"{work}/adapter-{TAG}",
                                                 allow_patterns=["last-checkpoint/adapter_*"])
-                    base_dir = snapshot_download(BASE, revision=BASE_REV, token=tok)
-                    open(f"{work}/merge.py", "w").write(MERGE)
-                    log(sh(f'{venv}/bin/python {work}/merge.py "{adapter}/last-checkpoint" "{base_dir}" "{merged}"').strip())
+                    if REPO in MERGE_BASE:
+                        base_repo, base_rev = MERGE_BASE[REPO]
+                        base_dir = snapshot_download(base_repo, revision=base_rev, token=tok)
+                        open(f"{work}/merge_peft.py", "w").write(MERGE_PEFT)
+                        sh(f"{venv}/bin/pip install -q peft==0.21.3")
+                        log(sh(f'{venv}/bin/python {work}/merge_peft.py "{adapter}/last-checkpoint" "{base_dir}" '
+                               f'"{merged}"').strip())
+                    else:
+                        base_dir = snapshot_download(BASE, revision=BASE_REV, token=tok)
+                        open(f"{work}/merge.py", "w").write(MERGE)
+                        log(sh(f'{venv}/bin/python {work}/merge.py "{adapter}/last-checkpoint" "{base_dir}" '
+                               f'"{merged}"').strip())
                     open(f"{merged}/.ok", "w").close()
                     shutil.rmtree(f"{work}/adapter-{TAG}", ignore_errors=True)
                 serve = [merged]
