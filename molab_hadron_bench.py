@@ -308,7 +308,7 @@ def _(MODELS, TASK_SETS, choice, mo, start, taskset, token):
                         base_repo, base_rev = MERGE_BASE[REPO]
                         base_dir = snapshot_download(base_repo, revision=base_rev, token=tok)
                         open(f"{work}/merge_peft.py", "w").write(MERGE_PEFT)
-                        sh(f"{venv}/bin/pip install -q peft==0.21.3")
+                        sh(f"{venv}/bin/python -m pip install -q peft==0.21.3")
                         log(sh(f'{venv}/bin/python {work}/merge_peft.py "{adapter}/last-checkpoint" "{base_dir}" '
                                f'"{merged}"').strip())
                     else:
